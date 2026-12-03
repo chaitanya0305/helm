@@ -1,5 +1,6 @@
 import collections
 import os
+import re
 import typing
 from typing import Dict, List, Optional
 from datasets import load_dataset, DatasetDict
@@ -187,13 +188,19 @@ def _strip_string(string: str) -> str:
     string = string.replace("\\!", "")
     # print(string)
 
+    # remove thin, medium and thick spaces, e.g. "8\,\frac{4}{7}" -> "8\frac{4}{7}"
+    string = string.replace("\\,", "")
+    string = string.replace("\\:", "")
+    string = string.replace("\\;", "")
+
     # replace \\ with \
     string = string.replace("\\\\", "\\")
     # print(string)
 
-    # replace tfrac and dfrac with frac
+    # replace tfrac, dfrac and cfrac with frac
     string = string.replace("tfrac", "frac")
     string = string.replace("dfrac", "frac")
+    string = string.replace("cfrac", "frac")
     # print(string)
 
     # remove \left and \right
@@ -210,6 +217,10 @@ def _strip_string(string: str) -> str:
 
     # remove units (on the right)
     string = _remove_right_units(string)
+
+    # unwrap text, e.g. "\text{odd}" -> "odd"
+    # This must run after _remove_right_units(), which uses "\text{ " to find units.
+    string = re.sub(r"\\(?:text|textbf|mbox)\{([^{}]*)\}", r"\1", string)
 
     # remove percentage
     string = string.replace("\\%", "")
@@ -246,6 +257,10 @@ def _strip_string(string: str) -> str:
 
     # NOTE: X/Y changed to \frac{X}{Y} in dataset, but in simple cases fix in case the model output is X/Y
     string = _fix_a_slash_b(string)
+
+    # remove thousands separators, e.g. "25,000" -> "25000"
+    if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", string):
+        string = string.replace(",", "")
 
     return string
 
