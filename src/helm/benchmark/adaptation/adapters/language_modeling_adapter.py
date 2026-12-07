@@ -109,13 +109,17 @@ class LanguageModelingAdapter(Adapter):
         # Note: There are trailing byte tokens in the raw sequence because some subwords/symbols might translate to
         # multiple tokens (e.g. ’ => ["bytes:\xe2\x80", "bytes:\x99"]) and we chunk documents by token, not by word.
 
-        # Uses `max_sequence_length` instead of `max_request_length` here because `prefix_token` will be prepended
-        # to the sequence later. This is the only place where `max_sequence_length` is used.
-
-        # Handle max_sequence_and_generated_tokens_length
-        first_seq_len: int = min(max_sequence_length, len(tokens))
+        # Uses `max_sequence_length` because `prefix_token` will be prepended to the sequence later. This is the
+        # only place where `max_sequence_length` is used.
+        #
+        # The first window must also fit within `max_request_length` together with the prefix tokens (this also
+        # handles max_sequence_and_generated_tokens_length, which was folded into `max_request_length` above).
+        # Otherwise `fits_tokens_within_context_window` drops the overflowing tokens from the prompt, while
+        # `num_predicted_tokens` below still counts them as predicted, so they would never be scored.
+        prefix_tokens: List[TokenizationToken] = self.window_service.encode(prefix_token).tokens
+        first_seq_len: int = min(max_sequence_length, max_request_length - len(prefix_tokens), len(tokens))
         prompt_text, num_conditioning_tokens = self.construct_language_modeling_prompt(
-            self.window_service.encode(prefix_token).tokens, tokens[:first_seq_len], max_request_length, text
+            prefix_tokens, tokens[:first_seq_len], max_request_length, text
         )
         request = Request(
             model=self.adapter_spec.model,

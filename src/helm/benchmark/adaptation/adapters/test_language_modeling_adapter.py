@@ -160,3 +160,44 @@ class TestLanguageModelingAdapter(TestAdapter):
         assert request_states[1].request.prompt == " 9 10 11 12 13 14 15 16 17 18 19"
         # The last prompt includes as many conditioning_tokens as will fit
         assert request_states[2].request.prompt == " 14 15 16 17 18 19 20 21 22 23 24"
+
+    def test_every_token_is_predicted_exactly_once(self):
+        # (max_sequence_length, max_request_length, max_sequence_and_generated_tokens_length, max_tokens)
+        window_configs = [
+            (10, 11, None, 0),  # max_request_length leaves room for the prefix token
+            (10, 10, None, 0),  # max_request_length defaults to max_sequence_length
+            (10, 11, 12, 4),  # max_sequence_and_generated_tokens_length limits the prompt
+        ]
+        for max_sequence_length, max_request_length, max_total_length, max_tokens in window_configs:
+            adapter_spec = AdapterSpec(
+                method=ADAPT_LANGUAGE_MODELING,
+                input_prefix="",
+                model="openai/gpt2",
+                model_deployment="huggingface/gpt2",
+                output_prefix="",
+                max_tokens=max_tokens,
+            )
+            adapter = AdapterFactory.get_adapter(adapter_spec, self.tokenizer_service)
+            window_service = adapter.window_service
+            window_service._max_sequence_length = max_sequence_length
+            window_service._max_request_length = max_request_length
+            if max_total_length is not None:
+                window_service._max_sequence_and_generated_tokens_length = max_total_length
+            input_text = Input(text=" ".join(str(i) for i in range(25)))
+            instance = Instance(input=input_text, references=[], split=TEST_SPLIT)
+
+            request_states: List[RequestState] = adapter.adapt([instance], parallelism=1)
+
+            max_prompt_length = max_request_length
+            if max_total_length is not None:
+                max_prompt_length = min(max_prompt_length, max_total_length - max_tokens)
+
+            predicted_tokens: List[int] = []
+            for request_state in request_states:
+                prompt_tokens = window_service.encode(request_state.request.prompt).token_values
+                assert len(prompt_tokens) <= max_prompt_length
+                predicted_tokens.extend(prompt_tokens[request_state.num_conditioning_tokens :])
+            assert predicted_tokens == window_service.encode(input_text.text).token_values, (
+                f"max_sequence_length={max_sequence_length}, max_request_length={max_request_length}, "
+                f"max_sequence_and_generated_tokens_length={max_total_length}, max_tokens={max_tokens}"
+            )
