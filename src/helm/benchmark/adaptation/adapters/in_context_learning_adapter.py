@@ -2,7 +2,6 @@ import random
 from abc import ABC, abstractmethod
 from collections import defaultdict
 from dataclasses import replace
-from itertools import cycle
 from typing import List, Dict, Optional
 
 from helm.benchmark.adaptation.prompt import Prompt
@@ -176,20 +175,19 @@ class InContextLearningAdapter(Adapter, ABC):
             random.shuffle(labels)
             sorted_labels.extend(labels)
 
-        labels_iterable = cycle(sorted_labels)
-        while num_instances_to_sample > 0:
-            next_label: Optional[str] = next(labels_iterable, None)
-            if not next_label:
-                break
-
-            instances = label_to_instances[next_label]
-            # If there are no Instances to sample for this particular label, skip it.
-            if len(instances) == 0:
-                continue
-
-            # Randomly sample without replacement
-            examples.append(instances.pop(random.randrange(len(instances))))
-            num_instances_to_sample -= 1
+        # Go round-robin over the labels in the order established above, skipping labels that have
+        # run out of Instances. Stop once every label is exhausted, so that the remaining examples
+        # (if any) are taken from the unlabeled Instances below instead of looping forever.
+        remaining_labels: List[str] = sorted_labels
+        while num_instances_to_sample > 0 and remaining_labels:
+            for label in remaining_labels:
+                if num_instances_to_sample == 0:
+                    break
+                instances = label_to_instances[label]
+                # Randomly sample without replacement
+                examples.append(instances.pop(random.randrange(len(instances))))
+                num_instances_to_sample -= 1
+            remaining_labels = [label for label in remaining_labels if label_to_instances[label]]
 
         # If we ran out of Instances with correct References, sample the rest from
         # the pool of Instances without any References

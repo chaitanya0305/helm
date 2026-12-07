@@ -102,6 +102,46 @@ class TestGenerationAdapter(TestAdapter):
         examples = adapter.sample_examples(all_train_instances, seed=0)
         assert len(examples) == 1
 
+    def test_sample_examples_labeled_and_unlabeled(self):
+        # More examples are requested than there are labeled train instances, so after every
+        # label is exhausted the rest must come from the unlabeled instances (this used to hang).
+        adapter_spec = AdapterSpec(
+            method=ADAPT_GENERATION, model="openai/gpt2", model_deployment="huggingface/gpt2", max_train_instances=4
+        )
+        adapter = AdapterFactory.get_adapter(adapter_spec, self.tokenizer_service)
+        all_train_instances = [
+            Instance(Input(text="prompt1"), references=[Reference(Output(text="yes"), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt2"), references=[Reference(Output(text="no"), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt3"), references=[]),
+            Instance(Input(text="prompt4"), references=[]),
+            Instance(Input(text="prompt5"), references=[]),
+        ]
+
+        for seed in range(5):
+            examples = adapter.sample_examples(all_train_instances, seed=seed)
+            assert len(examples) == 4
+            assert {example.input.text for example in examples[:2]} == {"prompt1", "prompt2"}
+            assert {example.input.text for example in examples[2:]} <= {"prompt3", "prompt4", "prompt5"}
+            assert len({example.input.text for example in examples}) == 4
+
+    def test_sample_examples_all_train_instances_with_labels(self):
+        # Asking for at least as many examples as there are train instances returns all of them,
+        # including instances whose correct reference is the empty string.
+        adapter_spec = AdapterSpec(
+            method=ADAPT_GENERATION, model="openai/gpt2", model_deployment="huggingface/gpt2", max_train_instances=5
+        )
+        adapter = AdapterFactory.get_adapter(adapter_spec, self.tokenizer_service)
+        all_train_instances = [
+            Instance(Input(text="prompt1"), references=[Reference(Output(text="a"), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt2"), references=[Reference(Output(text="a"), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt3"), references=[Reference(Output(text="b"), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt4"), references=[Reference(Output(text=""), tags=[CORRECT_TAG])]),
+            Instance(Input(text="prompt5"), references=[]),
+        ]
+
+        examples = adapter.sample_examples(all_train_instances, seed=0)
+        assert sorted(example.input.text for example in examples) == [f"prompt{i}" for i in range(1, 6)]
+
     def test_sample_examples_open_ended_generation(self):
         adapter_spec = AdapterSpec(
             method=ADAPT_GENERATION, model="openai/gpt2", model_deployment="huggingface/gpt2", max_train_instances=3
